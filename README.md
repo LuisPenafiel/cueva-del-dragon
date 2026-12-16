@@ -1,5 +1,7 @@
 #  La Cueva del Dragón
 
+### Se pretende ensenar a un compañero sin nocionaes de Github las funciones basicas de Github y Codespaces 
+
 Un mini juego de texto en Python. Recorres 5 salas de una cueva, luchas contra monstruos, recoges tesoros y, al final, te enfrentas al dragón.
 
 Este proyecto tiene dos objetivos:

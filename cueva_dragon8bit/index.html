@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La Cueva del Dragón 8-bit</title>
+<link rel="icon" href="data:,">
+<style>
+  /* La fuente pixelada va incluida en la carpeta fonts/ (licencia OFL) */
+  @font-face {
+    font-family: "Press Start 2P";
+    src: url("fonts/PressStart2P.woff2") format("woff2");
+  }
+  html, body {
+    margin: 0; height: 100%; background: #0b0b13; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas {
+    image-rendering: pixelated;      /* nada de suavizar: queremos píxeles gordos */
+    image-rendering: crisp-edges;
+    touch-action: manipulation;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<script>
+"use strict";
+/* ==========================================================================
+   LA CUEVA DEL DRAGÓN · versión 8 bits por turnos
+   Mismo juego que juego.py, pero con gráficos de píxeles y sonido.
+   Todo está en este archivo. Se lee de arriba abajo:
+     1. Configuración y paleta          5. Sonido
+     2. Sprites (dibujos hechos con letras)  6. Dibujo en pantalla
+     3. Fondos                          7. Entrada (teclado y ratón)
+     4. Estado del juego                8. Lógica del juego (¡aquí está lo divertido!)
+   ========================================================================== */
+
+/* ---------- 1. CONFIGURACIÓN ---------- */
+const W = 320, H = 240;                       // resolución "real" del juego
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d", { alpha: false });
+cv.width = W; cv.height = H;
+ctx.imageSmoothingEnabled = false;
+
+function ajustarTamano() {                    // agranda el lienzo sin deformar píxeles
+  let k = Math.min(innerWidth / W, innerHeight / H);
+  if (k >= 1) k = Math.floor(k);
+  cv.style.width = W * k + "px";
+  cv.style.height = H * k + "px";
+}
+addEventListener("resize", ajustarTamano); ajustarTamano();
+
+const VIDA_MAX = 30, MP_MAX = 10;
+const PAL = {                                 // paleta tipo consola de 8 bits
+  k: "#000000", w: "#fcfcfc", e: "#bcbcbc", E: "#747474",
+  r: "#d82800", R: "#881400", o: "#fc9838", y: "#fcd838",
+  g: "#58d854", G: "#007800", b: "#3cbcfc", B: "#0058f8",
+  p: "#b058e8", P: "#6a2a9c", n: "#b87830", N: "#6c3c10",
+  s: "#fcc8a0", c: "#38e0d0",
+};
+
+/* ---------- 2. SPRITES ----------
+   Cada dibujo se escribe con letras (cada letra = un color de PAL, "." = vacío).
+   Solo dibujamos la MITAD izquierda y el programa la refleja. ¡Mitad de trabajo! */
+function compilar(filas, alto) {
+  const medio = filas[0].length;
+  filas = filas.slice();
+  while (filas.length < alto) filas.push(".".repeat(medio));
+  const o = document.createElement("canvas");
+  o.width = medio * 2; o.height = alto;
+  const g = o.getContext("2d");
+  let pie = 0;
+  filas.forEach((fila, y) => {
+    if (fila.length !== medio) throw new Error("Fila " + y + " mide " + fila.length + " y debería medir " + medio);
+    const completa = fila + [...fila].reverse().join("");
+    for (let x = 0; x < completa.length; x++) {
+      const c = completa[x];
+      if (c === ".") continue;
+      g.fillStyle = PAL[c]; g.fillRect(x, y, 1, 1);
+      pie = Math.max(pie, y + 1);
+    }
+  });
+  o.pie = pie;                                // fila donde "pisa el suelo"
+  return o;
+}
+
+const SPR = {
+  heroe: compilar([
+    "........", "......rr", ".....rrr", "....eeee", "...eeeee", "...essss", "...eskss", "...essss",
+    "....eeee", "..ebbbbb", ".eebbbbb", ".sebbbbb", "..nnnnyy", "..bbbbbb", "...eee..", "..nnnn..",
+  ], 16),
+  slime: compilar([
+    "........", "........", "........", "........", "......gg", "....gggg", "...ggwgg", "..ggwggg",
+    "..ggkkgg", ".gggkkgg", ".ggggggg", ".gggggkk", ".ggggggg", ".GGGGGGG", "..GGGGGG", "........",
+  ], 16),
+  murcielago: compilar([
+    "........", "........", "........", "........", "........", "........", "p.....P.", "pp....PP",
+    "ppp..PPP", "pppp.PrP", "ppppPPPP", "pppppPPP", "p.ppPPwP", "...p.PPP", "......P.", "........",
+  ], 16),
+  goblin: compilar([
+    "........", "........", "....gggg", "...ggggg", "gg.ggggg", "ggggkygg", ".ggggggg", "..ggggGG",
+    "....gkkk", "....gkwk", "..nnnnnn", ".gnnnnnn", ".gnnnnyn", "..nnnnnn", "...GG...", "..nnn...",
+  ], 16),
+  esqueleto: compilar([
+    "........", "....wwww", "...wwwww", "...wwwww", "...wkkww", "...wkkww", "...wwwwk", "....wwww",
+    "....wkwk", ".....eee", "..eeeeee", "..eeeeee", "..eEEEEe", "..eeeeee", "..eEEEEe", "...ee...",
+  ], 16),
+  cofre: compilar([
+    "........", "........", "........", "........", "........", "........", "..NNNNNN", ".Nnnnnnn",
+    ".Nnnnnnn", ".Nyyyyyy", ".Nnnnnyy", ".Nnnnnnn", ".Nnnnnnn", ".NNNNNNN", "........", "........",
+  ], 16),
+  pinchos: compilar([
+    "........", "........", "........", "........", "........", "........", "........", ".w...w..",
+    ".e...e..", "eee.eee.", "eee.eee.", "EEEEEEEE", "EEEEEEEE", "........", "........", "........",
+  ], 16),
+  curandero: compilar([
+    "........", "........", "....cccc", "...ccccc", "..cccccc", "..ccssss", "..ccskss", "..ccswww",
+    "..cccwww", "..cccwww", ".ccccccc", ".ccccccc", ".cccBBBB", ".ccccccc", ".ccccccc", ".BBBBBBB",
+  ], 16),
+  dragon: compilar([
+    "............", "..w.........", "..ww........", "...ww..RRRRR", "...wwrrrrrrr", "....rrRRRRrr",
+    "...rrrrrrrrr", "..rrrykyrrrr", "..rrrrrrrrkr", "e..rrrrrrrrr", "eR..rrrrrrrr", "eRR.kkkkkkkk",
+    "eRRRwrwrwrwr", "eRRRrrrrrrrr", "eRRRRrrrrrrr", "eRRRRrrrryyy", ".eRRRrrryyyy", ".eRRRrrryyyy",
+    "..eRRrrryyyy", "...eRrrryyyy", "....rrrryyyy", "....rrrrrrrr", "...wrrr...rr", "..www.rr..rr",
+  ], 24),
+};
+
+/* ---------- 3. FONDOS (se dibujan una sola vez) ---------- */
+function azarSemilla(a) {                     // generador de números al azar repetible
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function crearFondo(pared, piedras, estalactitas, suelo, lineas, semilla) {
+  const o = document.createElement("canvas"); o.width = W; o.height = 144;
+  const g = o.getContext("2d"), az = azarSemilla(semilla);
+  g.fillStyle = pared; g.fillRect(0, 0, W, 108);
+  g.fillStyle = piedras;
+  for (let i = 0; i < 80; i++) g.fillRect((az() * W) | 0, (az() * 108) | 0, 8 + ((az() * 16) | 0), 4);
+  g.fillStyle = estalactitas;
+  for (let x = 0; x < W; x += 14 + ((az() * 14) | 0)) {
+    const alto = 10 + ((az() * 26) | 0), ancho = 10 + ((az() * 8) | 0);
+    for (let j = 0; j < alto; j += 2) {
+      const a = Math.max(2, Math.round(ancho * (1 - j / alto) / 2) * 2);
+      g.fillRect(x + ((ancho - a) >> 1), j, a, 2);
+    }
+  }
+  g.fillStyle = suelo; g.fillRect(0, 108, W, 36);
+  g.fillStyle = lineas;
+  g.fillRect(0, 108, W, 2);
+  for (let y = 116; y < 144; y += 8) for (let x = (y % 16 ? 0 : 12); x < W; x += 24) g.fillRect(x, y, 12, 2);
+  return o;
+}
+const FONDO_CUEVA = crearFondo("#1c1030", "#2c1c48", "#3c2860", "#2a2a3a", "#4a4a68", 7);
+const FONDO_JEFE  = crearFondo("#2a0808", "#4a1010", "#6a1c1c", "#3a1a1a", "#6a3030", 11);
+
+/* ---------- 4. ESTADO DEL JUEGO ---------- */
+const J = { hp: VIDA_MAX, mp: MP_MAX, pociones: 2, oro: 0, defendiendo: false };
+const ENEMIGOS = [
+  { nombre: "SLIME",      sprite: "slime",      hp: 9,  fuerza: 3 },
+  { nombre: "MURCIÉLAGO", sprite: "murcielago", hp: 8,  fuerza: 4, vuela: true },
+  { nombre: "GOBLIN",     sprite: "goblin",     hp: 12, fuerza: 4 },
+  { nombre: "ESQUELETO",  sprite: "esqueleto",  hp: 14, fuerza: 5 },
+];
+const DRAGON = { nombre: "DRAGÓN", sprite: "dragon", hp: 50, fuerza: 6, aliento: [12, 16], jefe: true };
+
+const ui = {                                  // todo lo que el dibujo necesita saber
+  escena: "titulo", fondo: FONDO_CUEVA, enemigo: null, sala: 0, heroeX: 28,
+  msg: "", shown: 0, esperando: null, menu: null,
+  heroeVisible: true, enemigoVisible: true,
+  shake: 0, fx: null, flotantes: [], t: 0, ganado: false,
+};
+let mejor = 0;
+try { mejor = +localStorage.getItem("cueva8bit_mejor") || 0; } catch (e) {}
+
+/* ---------- 5. SONIDO (ondas cuadradas, como en las consolas antiguas) ---------- */
+let audio = null, silencio = false;
+function ac() {
+  if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (audio && audio.state === "suspended") audio.resume();
+  return audio;
+}
+function tono(f1, dur, f2 = f1, retraso = 0, tipo = "square", vol = 0.05) {
+  if (silencio) return;
+  const a = ac(); if (!a) return;
+  const t = a.currentTime + retraso, o = a.createOscillator(), g = a.createGain();
+  o.type = tipo;
+  o.frequency.setValueAtTime(f1, t); o.frequency.linearRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const melodia = (notas, paso = 0.1, tipo = "square") => notas.forEach((f, i) => tono(f, paso * 1.2, f, i * paso, tipo));
+const SFX = {
+  ok:       () => tono(880, 0.06),
+  mover:    () => tono(520, 0.04),
+  ataque:   () => tono(320, 0.14, 80),
+  golpe:    () => tono(160, 0.18, 50, 0, "sawtooth", 0.08),
+  magia:    () => tono(250, 0.45, 1300),
+  curar:    () => melodia([523, 659, 784, 1046], 0.08),
+  cofre:    () => melodia([659, 784, 988, 1319], 0.07),
+  aparece:  () => melodia([220, 196, 175], 0.1, "sawtooth"),
+  rugido:   () => tono(110, 0.7, 45, 0, "sawtooth", 0.09),
+  fuego:    () => tono(200, 0.7, 70, 0, "sawtooth", 0.08),
+  victoria: () => melodia([523, 523, 523, 659, 784, 659, 784, 1046], 0.13),
+  derrota:  () => melodia([392, 370, 349, 330, 294, 262, 196], 0.18, "triangle"),
+};
+
+/* ---------- 6. DIBUJO EN PANTALLA ---------- */
+const FUENTE = (px) => px + 'px "Press Start 2P", monospace';
+/* Esta fuente dibuja Á É Í Ó Ú como si fueran minúsculas, así que las mayúsculas
+   con tilde se pintan a mano: la letra normal + una tilde de 2 píxeles encima. */
+const TILDES = { "Á": "A", "É": "E", "Í": "I", "Ó": "O", "Ú": "U" };
+function texto(s, x, y, color = "#fff", px = 8, centrado = false) {
+  ctx.font = FUENTE(px); ctx.textBaseline = "top";
+  if (centrado) x = Math.round(x - ctx.measureText(s).width / 2);
+  const u = px / 8;                           // tamaño de "un píxel de la fuente"
+  const pasada = (dx, dy, c) => {
+    ctx.fillStyle = c; let cx = x + dx;
+    for (const ch of s) {
+      const base = TILDES[ch];
+      ctx.fillText(base || ch, cx, y + dy);
+      if (base) { ctx.fillRect(cx + 4 * u, y + dy - 2 * u, 2 * u, u); ctx.fillRect(cx + 3 * u, y + dy - u, 2 * u, u); }
+      cx += px;
+    }
+  };
+  pasada(px > 8 ? 2 : 1, px > 8 ? 2 : 1, "#000");
+  pasada(0, 0, color);
+}
+function rect(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); }
+function caja(x, y, w, h) {                   // ventanita estilo RPG clásico
+  rect(x, y, w, h, "#fff"); rect(x + 2, y + 2, w - 4, h - 4, "#000080"); rect(x + 4, y + 4, w - 8, h - 8, "#0000a8");
+}
+function barra(x, y, w, valor, max, color) {
+  rect(x - 1, y - 1, w + 2, 8, "#fff"); rect(x, y, w, 6, "#000");
+  const f = Math.max(0, Math.round(w * valor / max));
+  rect(x, y, f, 6, valor / max < 0.3 ? "#d82800" : color);
+}
+function flecha(x, y, c = "#fcd838") { rect(x, y, 2, 8, c); rect(x + 2, y + 1, 2, 6, c); rect(x + 4, y + 2, 2, 4, c); rect(x + 6, y + 3, 2, 2, c); }
+function ajustarLineas(s, max) {
+  const out = []; let l = "";
+  for (const p of s.split(" ")) {
+    if ((l + " " + p).trim().length > max) { out.push(l); l = p; } else l = (l + " " + p).trim();
+  }
+  out.push(l); return out;
+}
+function dibujarSprite(s, cx, pies, k, extra = 0) {
+  const w = s.width * k, h = s.height * k;
+  rect(cx - w * 0.35, pies - 3, w * 0.7, 5, "rgba(0,0,0,0.35)");     // sombra
+  ctx.drawImage(s, Math.round(cx - w / 2), Math.round(pies - s.pie * k - extra), w, h);
+}
+function hud() {                              // vida y magia del héroe (y del enemigo)
+  const e = ui.enemigo;
+  if (e && e.hpMax) { texto(e.nombre, 8, 8, "#fcd838"); barra(8, 19, 112, e.hp, e.hpMax, "#58d854"); }
+  texto("HP", 8, 33); barra(28, 34, 60, J.hp, VIDA_MAX, "#58d854"); texto(J.hp + "/" + VIDA_MAX, 94, 33);
+  texto("MP", 8, 45); barra(28, 46, 60, J.mp, MP_MAX, "#3cbcfc"); texto(J.mp + "/" + MP_MAX, 94, 45);
+}
+function nodoX(i) { return 28 + i * 44; }
+
+function dibujarEscena() {
+  const e = ui.enemigo;
+  if (ui.escena === "titulo" || ui.escena === "fin") {
+    const fondo = ui.escena === "fin" && !ui.ganado ? FONDO_JEFE : FONDO_CUEVA;
+    ctx.drawImage(fondo, 0, 0);
+    for (let y = 144; y < H; y += 36) ctx.drawImage(fondo, 0, 108, W, 36, 0, y, W, 36);   // suelo hasta abajo
+    return;
+  }
+  ctx.drawImage(ui.fondo, 0, 0);
+  rect(0, 144, W, 96, "#0b0b13");
+  if (ui.escena === "mapa") {                 // el camino por la cueva
+    rect(nodoX(0), 100, nodoX(6) - nodoX(0), 4, "#6c3c10");
+    for (let i = 0; i <= 6; i++) {
+      if (i === 6) { ctx.drawImage(SPR.dragon, nodoX(6) - 24, 62, 48, 48); continue; }
+      const hecho = i < ui.sala, actual = i === ui.sala;
+      rect(nodoX(i) - 6, 96, 12, 12, "#fff");
+      rect(nodoX(i) - 4, 98, 8, 8, actual ? "#fcd838" : hecho ? "#58d854" : "#747474");
+    }
+    texto(ui.sala ? "SALA " + ui.sala + " DE 5" : "ENTRADA", W / 2, 70, "#fff", 8, true);
+    const salto = Math.round(Math.sin(ui.t / 160) * 2);
+    ctx.drawImage(SPR.heroe, Math.round(ui.heroeX - 8), 70 + salto);
+  } else {                                    // combate o encuentro
+    if (ui.heroeVisible) dibujarSprite(SPR.heroe, 56, 130, 4);
+    if (e && ui.enemigoVisible) {
+      const vuelo = e.vuela ? 12 + Math.round(Math.sin(ui.t / 200) * 4) : 0;
+      dibujarSprite(SPR[e.sprite], 216, 110, e.escala || 5, vuelo);
+      if (e.cargando && Math.floor(ui.t / 250) % 2) texto("¡PELIGRO!", 216, 4, "#d82800", 8, true);
+    }
+  }
+  hud();
+  if (ui.fx) ui.fx();
+  const ahora = performance.now();
+  ui.flotantes = ui.flotantes.filter((f) => ahora - f.t0 < 800);
+  for (const f of ui.flotantes) texto(f.s, f.x, f.y - (ahora - f.t0) / 40, f.c, 16, true);
+}
+function dibujarPanel() {
+  if (ui.escena !== "mapa" && ui.escena !== "batalla") return;
+  if (ui.menu) {                              // menú de acciones + ficha del héroe
+    caja(8, 152, 176, 80); caja(192, 152, 120, 80);
+    ui.menu.items.forEach((it, i) => {
+      const c = i % 2, f = (i / 2) | 0, x = 28 + c * 80, y = 166 + f * 20;
+      const sel = i === ui.menu.cursor;
+      if (sel) flecha(x - 14, y);
+      texto(it.t, x, y, it.gris ? "#9c9c9c" : sel ? "#fcd838" : "#fff");
+    });
+    texto("HÉROE", 204, 162, "#fcd838");
+    texto("HP " + J.hp + "/" + VIDA_MAX, 204, 176); texto("MP " + J.mp + "/" + MP_MAX, 204, 190);
+    texto("POC x" + J.pociones, 204, 204); texto("ORO " + J.oro, 204, 218);
+  } else if (ui.msg) {
+    caja(8, 152, 304, 80);
+    const lineas = ajustarLineas(ui.msg.slice(0, Math.floor(ui.shown)), 34);
+    lineas.forEach((l, i) => texto(l, 20, 164 + i * 14));
+    if (ui.esperando && ui.shown >= ui.msg.length && Math.floor(ui.t / 300) % 2)
+      { rect(292, 216, 8, 2, "#fff"); rect(294, 218, 4, 2, "#fff"); rect(296, 220, 0, 0, "#fff"); }
+  }
+}
+function dibujarTitulo() {
+  ctx.drawImage(SPR.dragon, 112, 70, 96, 96);
+  texto("LA CUEVA", W / 2, 14, "#fc9838", 16, true);
+  texto("DEL DRAGÓN", W / 2, 36, "#fc9838", 16, true);
+  texto("AVENTURA POR TURNOS", W / 2, 58, "#bcbcbc", 8, true);
+  if (Math.floor(ui.t / 500) % 2) texto("PULSA ENTER", W / 2, 180, "#fff", 8, true);
+  texto("FLECHAS + ENTER, O CLIC", W / 2, 202, "#9c9c9c", 8, true);
+  texto("M = SONIDO " + (silencio ? "NO" : "SÍ"), W / 2, 216, "#9c9c9c", 8, true);
+  if (mejor) texto("MEJOR: " + mejor + " ORO", W / 2, 228, "#fcd838", 8, true);
+}
+function dibujarFin() {
+  const gano = ui.ganado;
+  ctx.drawImage(SPR.heroe, 128, 40, 64, 64);
+  texto(gano ? "¡VICTORIA!" : "GAME OVER", W / 2, 14, gano ? "#fcd838" : "#d82800", 16, true);
+  texto("ORO: " + J.oro, W / 2, 120, "#fff", 8, true);
+  texto("MEJOR: " + mejor, W / 2, 136, "#fcd838", 8, true);
+  if (Math.floor(ui.t / 500) % 2) texto("PULSA ENTER", W / 2, 180, "#fff", 8, true);
+}
+let ultimo = performance.now();
+function frame(ahora) {
+  const dt = ahora - ultimo; ultimo = ahora; ui.t = ahora;
+  if (ui.msg && ui.shown < ui.msg.length) ui.shown = Math.min(ui.msg.length, ui.shown + dt * 0.04);
+  ctx.save();
+  if (ui.shake > 0) { ctx.translate(Math.round((Math.random() - 0.5) * 8), Math.round((Math.random() - 0.5) * 8)); ui.shake--; }
+  dibujarEscena();
+  ctx.restore();
+  dibujarPanel();
+  if (ui.escena === "titulo") dibujarTitulo();
+  if (ui.escena === "fin") dibujarFin();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 7. ENTRADA: teclado, ratón y táctil ---------- */
+function accionOk() {
+  ac();
+  if (ui.menu) {
+    const m = ui.menu; ui.menu = null; ui.msg = ""; SFX.ok(); m.res(m.cursor); return;
+  }
+  if (ui.msg && ui.shown < ui.msg.length) { ui.shown = ui.msg.length; return; }   // saltar escritura
+  if (ui.esperando) { const r = ui.esperando; ui.esperando = null; SFX.ok(); r(); }
+}
+function mover(dx, dy) {
+  const m = ui.menu; if (!m) return;
+  const n = m.items.length, c = m.cursor;
+  let nuevo = c;
+  if (dx < 0 && c % 2 === 1) nuevo = c - 1;
+  if (dx > 0 && c % 2 === 0 && c + 1 < n) nuevo = c + 1;
+  if (dy < 0 && c - 2 >= 0) nuevo = c - 2;
+  if (dy > 0 && c + 2 < n) nuevo = c + 2;
+  if (nuevo !== c) { m.cursor = nuevo; SFX.mover(); }
+}
+addEventListener("keydown", (ev) => {
+  const k = ev.key.toLowerCase();
+  if (["arrowup", "arrowdown", "arrowleft", "arrowright", " ", "enter"].includes(k)) ev.preventDefault();
+  if (k === "enter" || k === " " || k === "z") accionOk();
+  else if (k === "arrowleft" || k === "a") mover(-1, 0);
+  else if (k === "arrowright" || k === "d") mover(1, 0);
+  else if (k === "arrowup" || k === "w") mover(0, -1);
+  else if (k === "arrowdown" || k === "s") mover(0, 1);
+  else if (k === "m") { silencio = !silencio; ac(); }
+});
+function posicion(ev) {
+  const r = cv.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) * W / r.width, y: (ev.clientY - r.top) * H / r.height };
+}
+function opcionBajo(p) {
+  if (!ui.menu) return -1;
+  return ui.menu.items.findIndex((_, i) => {
+    const x = 28 + (i % 2) * 80, y = 166 + ((i / 2) | 0) * 20;
+    return p.x >= x - 16 && p.x < x + 66 && p.y >= y - 5 && p.y < y + 14;
+  });
+}
+cv.addEventListener("pointermove", (ev) => {
+  const i = opcionBajo(posicion(ev));
+  if (i >= 0 && i !== ui.menu.cursor) { ui.menu.cursor = i; SFX.mover(); }
+});
+cv.addEventListener("pointerdown", (ev) => {
+  const i = opcionBajo(posicion(ev));
+  if (ui.menu) { if (i >= 0) { ui.menu.cursor = i; accionOk(); } } else accionOk();
+});
+
+/* ---------- 8. LÓGICA DEL JUEGO ----------
+   Gracias a async/await el juego se lee como una receta, igual que en Python:
+   "await say(...)" = muestra un mensaje y espera a que pulses Enter. */
+let sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const azar = (lista) => lista[Math.floor(Math.random() * lista.length)];
+
+function say(texto) {
+  return new Promise((res) => { ui.msg = texto; ui.shown = 0; ui.esperando = res; });
+}
+function esperarOk() { ui.msg = ""; return new Promise((res) => { ui.esperando = res; }); }
+function choose(items) { return new Promise((res) => { ui.menu = { items, cursor: 0, res }; }); }
+async function efecto(fn, ms) {
+  const t0 = performance.now(); ui.fx = () => fn((performance.now() - t0) / ms);
+  await sleep(ms); ui.fx = null;
+}
+function flota(s, x, y, c) { ui.flotantes.push({ s, x, y, c, t0: performance.now() }); }
+async function parpadear(quien, veces = 3) {
+  const clave = quien + "Visible";
+  for (let i = 0; i < veces; i++) { ui[clave] = false; await sleep(70); ui[clave] = true; await sleep(70); }
+}
+
+const bolaDeFuego = (p) => {                  // bola de fuego del héroe al enemigo
+  const x = 80 + 136 * p, y = 92 - 30 * Math.sin(p * Math.PI);
+  const t = p > 0.85 ? 22 : 10;
+  rect(x - t, y - t, t * 2, t * 2, Math.random() < 0.5 ? "#d82800" : "#fc9838");
+  rect(x - t / 2, y - t / 2, t, t, "#fcd838");
+};
+const llamarada = (p) => {                    // aliento del dragón hacia el héroe
+  for (let i = 0; i < 46; i++) {
+    const u = Math.random() * Math.min(1, p * 1.4);
+    const x = 190 - 120 * u + (Math.random() - 0.5) * 24 * u;
+    const y = 70 + 40 * u + (Math.random() - 0.5) * 30 * u;
+    rect(x, y, 6 + 6 * u, 6 + 6 * u, azar(["#d82800", "#fc9838", "#fcd838"]));
+  }
+};
+
+async function danarHeroe(d, frase) {
+  if (J.defendiendo) d = Math.max(1, Math.floor(d / 2));
+  J.hp = Math.max(0, J.hp - d);
+  SFX.golpe(); ui.shake = 12; flota("-" + d, 56, 60, "#d82800");
+  await parpadear("heroe");
+  await say(frase + " Pierdes " + d + " HP" + (J.defendiendo ? " (¡defendido!)." : "."));
+}
+async function danarEnemigo(e, d) {
+  e.hp = Math.max(0, e.hp - d);
+  SFX.golpe(); flota("-" + d, 216, 40, "#fcd838");
+  await parpadear("enemigo");
+}
+
+async function combate(e) {
+  ui.escena = "batalla"; ui.enemigo = e; ui.enemigoVisible = true; ui.heroeVisible = true;
+  ui.fondo = e.jefe ? FONDO_JEFE : FONDO_CUEVA;
+  e.hpMax = e.hp; e.escala = e.escala || (e.jefe ? 4 : 5);
+  SFX.aparece();
+  await say("¡Aparece " + (e.jefe ? "el " : "un ") + e.nombre + "!");
+  let turnos = 0;
+  while (true) {
+    J.defendiendo = false;
+    const op = await choose([
+      { t: "ATACAR" }, { t: "MAGIA", gris: J.mp < 3 }, { t: "DEFENDER" },
+      { t: "POCIÓN", gris: J.pociones < 1 }, { t: "HUIR" },
+    ]);
+    if (op === 0) {                           // ATACAR
+      SFX.ataque(); await sleep(180);
+      let d = rnd(3, 8); const crit = rnd(1, 8) === 1; if (crit) d *= 2;
+      await danarEnemigo(e, d);
+      await say(crit ? "¡GOLPE CRÍTICO! " + d + " de daño." : "Atacas y haces " + d + " de daño.");
+    } else if (op === 1) {                    // MAGIA
+      if (J.mp < 3) { await say("¡No tienes MP suficiente!"); continue; }
+      J.mp -= 3; SFX.magia(); await efecto(bolaDeFuego, 500);
+      const d = rnd(7, 12); await danarEnemigo(e, d);
+      await say("¡BOLA DE FUEGO! " + d + " de daño.");
+    } else if (op === 2) {                    // DEFENDER
+      J.defendiendo = true; J.mp = Math.min(MP_MAX, J.mp + 1); SFX.ok();
+      await say("Te proteges con el escudo. El próximo golpe dolerá la mitad. (+1 MP)");
+    } else if (op === 3) {                    // POCIÓN
+      if (J.pociones < 1) { await say("¡No te quedan pociones!"); continue; }
+      J.pociones--; const cura = Math.min(12, VIDA_MAX - J.hp); J.hp += cura;
+      SFX.curar(); flota("+" + cura, 56, 60, "#58d854");
+      await say("Bebes una poción y recuperas " + cura + " HP.");
+    } else {                                  // HUIR
+      if (e.jefe) { await say("¡No puedes huir del dragón!"); continue; }
+      if (rnd(1, 6) >= 4) { await say("¡Escapas corriendo!"); return "huido"; }
+      await say("¡No consigues escapar!");
+    }
+    if (e.hp <= 0) {                          // el enemigo cae
+      await parpadear("enemigo", 5); ui.enemigoVisible = false;
+      await say("¡" + e.nombre + " derrotado!");
+      return "ganado";
+    }
+    turnos++;                                 // turno del enemigo
+    if (e.jefe && e.cargando) {
+      e.cargando = false;
+      await say("¡El DRAGÓN escupe una llamarada!");
+      SFX.fuego(); await efecto(llamarada, 700);
+      await danarHeroe(rnd(e.aliento[0], e.aliento[1]), "El fuego te envuelve.");
+    } else if (e.jefe && turnos % 3 === 0) {
+      e.cargando = true; SFX.rugido(); ui.shake = 20;
+      await say("¡El DRAGÓN respira hondo y se llena de fuego! ¡Prepárate: DEFENDER!");
+    } else {
+      SFX.ataque(); await sleep(150);
+      await danarHeroe(rnd(e.jefe ? 2 : 1, e.fuerza), e.nombre + " te ataca.");
+    }
+    if (J.hp <= 0) return "muerto";
+  }
+}
+
+async function caminar(desde, hasta) {        // el héroe camina por el mapa
+  const x0 = nodoX(desde), x1 = nodoX(hasta);
+  for (let i = 0; i <= 20; i++) { ui.heroeX = x0 + (x1 - x0) * i / 20; if (i % 5 === 0) SFX.mover(); await sleep(30); }
+}
+function escenaEncuentro(sprite) {
+  ui.escena = "batalla"; ui.fondo = FONDO_CUEVA; ui.heroeVisible = true; ui.enemigoVisible = true;
+  ui.enemigo = { sprite, escala: 5 };
+}
+async function eventoSala() {
+  const ev = azar(["monstruo", "monstruo", "tesoro", "trampa", "curandero"]);
+  if (ev === "monstruo") {
+    const e = { ...azar(ENEMIGOS) };
+    const r = await combate(e);
+    if (r === "ganado") {
+      const oro = rnd(1, 6) * 10; J.oro += oro; J.mp = Math.min(MP_MAX, J.mp + 2);
+      await say("¡Victoria! Encuentras " + oro + " monedas de oro. (+2 MP)");
+    }
+  } else if (ev === "tesoro") {
+    escenaEncuentro("cofre"); SFX.cofre();
+    const oro = rnd(1, 6) * 15; J.oro += oro; J.pociones++;
+    await say("¡Un cofre! Dentro hay " + oro + " monedas de oro y una poción.");
+  } else if (ev === "trampa") {
+    escenaEncuentro("pinchos");
+    await say("¡Has pisado una trampa de pinchos!");
+    J.defendiendo = false; await danarHeroe(rnd(2, 5), "Los pinchos te hieren.");
+  } else {
+    escenaEncuentro("curandero"); SFX.curar();
+    const cura = Math.min(10, VIDA_MAX - J.hp); J.hp += cura; J.mp = Math.min(MP_MAX, J.mp + 4);
+    flota("+" + cura, 56, 60, "#58d854");
+    await say("Un curandero te ofrece un remedio: +" + cura + " HP y +4 MP.");
+  }
+}
+
+async function partida() {                    // una partida completa; devuelve true si ganas
+  Object.assign(J, { hp: VIDA_MAX, mp: MP_MAX, pociones: 2, oro: 0, defendiendo: false });
+  ui.heroeX = nodoX(0);
+  for (let sala = 1; sala <= 5; sala++) {
+    ui.escena = "mapa"; ui.enemigo = null; ui.fondo = FONDO_CUEVA; ui.sala = sala - 1;
+    await caminar(sala - 1, sala); ui.sala = sala;
+    await eventoSala();
+    if (J.hp <= 0) return false;
+  }
+  ui.escena = "mapa"; ui.enemigo = null; ui.fondo = FONDO_JEFE; ui.sala = 5;
+  await caminar(5, 6); ui.sala = 6;
+  await say("La última sala... ¡Un DRAGÓN guarda el tesoro!");
+  const r = await combate({ ...DRAGON });
+  if (r !== "ganado") return false;
+  J.oro += 200;
+  await say("¡HAS DERROTADO AL DRAGÓN! +200 de oro.");
+  return true;
+}
+
+async function main() {
+  try { await document.fonts.load(FUENTE(8)); await document.fonts.load(FUENTE(16)); } catch (e) {}
+  requestAnimationFrame(frame);
+  while (true) {
+    ui.escena = "titulo"; ui.msg = ""; ui.menu = null;
+    await esperarOk();
+    const gano = await partida();
+    if (gano) SFX.victoria(); else SFX.derrota();
+    ui.ganado = gano; ui.escena = "fin"; ui.msg = ""; ui.enemigo = null;
+    if (J.oro > mejor) { mejor = J.oro; try { localStorage.setItem("cueva8bit_mejor", mejor); } catch (e) {} }
+    await esperarOk();
+  }
+}
+main();
+</script>
+</body>
+</html>

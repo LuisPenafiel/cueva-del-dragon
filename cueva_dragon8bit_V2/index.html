@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La Cueva del Dragón 8-bit</title>
+<link rel="icon" href="data:,">
+<style>
+  /* La fuente pixelada va incluida en la carpeta fonts/ (licencia OFL) */
+  @font-face {
+    font-family: "Press Start 2P";
+    src: url("fonts/PressStart2P.woff2") format("woff2");
+  }
+  html, body {
+    margin: 0; height: 100%; background: #0b0b13; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas {
+    image-rendering: pixelated;      /* nada de suavizar: queremos píxeles gordos */
+    image-rendering: crisp-edges;
+    touch-action: manipulation;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<!-- El juego está repartido en varios archivos. El orden importa: cada uno usa lo del anterior. -->
+<script src="js/datos.js"></script>     <!-- enemigos, armas, doncellas (lo más fácil de editar) -->
+<script src="js/sprites.js"></script>   <!-- dibujos hechos con letras -->
+<script src="js/sonido.js"></script>    <!-- efectos de sonido y música -->
+<script src="js/pantalla.js"></script>  <!-- todo lo que se dibuja -->
+<script src="js/juego.js"></script>     <!-- las reglas del juego -->
+</body>
+</html>
